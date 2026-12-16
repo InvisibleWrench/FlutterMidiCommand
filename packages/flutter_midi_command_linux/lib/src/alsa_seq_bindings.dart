@@ -27,6 +27,7 @@ abstract class SndSeqEventType {
   static const int portChange = 65;
   static const int portSubscribed = 66;
   static const int portUnsubscribed = 67;
+  static const int sysex = 130;
 }
 
 final class snd_seq_addr extends ffi.Struct {

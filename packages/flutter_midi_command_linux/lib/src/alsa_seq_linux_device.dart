@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_midi_command_linux/flutter_midi_command_linux.dart';
 
 import 'alsa_seq_bindings.dart';
+import 'linux_sysex_assembler.dart';
 
 String _nativeString(Pointer<Char> pointer) {
   if (pointer == nullptr) {
@@ -616,6 +617,8 @@ void _seqRxIsolateEntry(_SeqRxArgs args) {
   final codecPtrPtr = calloc<Pointer<SndMidiEvent>>();
   final eventPtrPtr = calloc<Pointer<SndSeqEvent>>();
   final outBuffer = calloc<Uint8>(4096);
+  // One per source port: the sequencer delivers a SysEx message in pieces.
+  final sysExAssemblers = <String, LinuxSysExAssembler>{};
 
   Pointer<SndMidiEvent> codec = nullptr;
   try {
@@ -652,12 +655,17 @@ void _seqRxIsolateEntry(_SeqRxArgs args) {
           for (var i = 0; i < byteCount; i++) {
             bytes[i] = outBuffer[i];
           }
-          args.sendPort.send(<Object?>[
-            'midi',
-            event.ref.source.client,
-            event.ref.source.port,
-            bytes,
-          ]);
+          final client = event.ref.source.client;
+          final port = event.ref.source.port;
+          final messages =
+              type == SndSeqEventType.sysex
+                  ? (sysExAssemblers[_endpointKey(client, port)] ??=
+                          LinuxSysExAssembler())
+                      .add(bytes)
+                  : <Uint8List>[bytes];
+          for (final message in messages) {
+            args.sendPort.send(<Object?>['midi', client, port, message]);
+          }
         }
       }
 
