@@ -50,9 +50,13 @@ void main() {
     expect(messages.single, hasLength(64));
     expect(messages.single.first, 0xF0);
     expect(messages.single.last, 0xF7);
-    expect(add(assembler, [0xF0, 0x02, 0xF7]), [
-      [0xF0, 0x02, 0xF7],
-    ], reason: 'the assembler keeps working after the cap');
+    expect(
+      add(assembler, [0xF0, 0x02, 0xF7]),
+      [
+        [0xF0, 0x02, 0xF7],
+      ],
+      reason: 'the assembler keeps working after the cap',
+    );
   });
 
   test(
