@@ -86,3 +86,27 @@ class LinuxSysExAssembler {
     return _take();
   }
 }
+
+/// One [LinuxSysExAssembler] per source port (ALSA `client:port`).
+///
+/// A port that goes away in the middle of a SysEx message leaves its partial
+/// message behind. The sequencer usually hands a replugged USB device the same
+/// client number, so the stale bytes would come out ahead of its next SysEx as
+/// a truncated message closed with a synthesised `0xF7`. The receive loop
+/// therefore forgets a port when it exits, when its client exits, and when our
+/// subscription to it ends.
+class LinuxSysExAssemblers {
+  final Map<(int, int), LinuxSysExAssembler> _byPort = {};
+
+  /// Adds one decoded `SND_SEQ_EVENT_SYSEX` event from `client:port`, returning
+  /// every message it completes (see [LinuxSysExAssembler.add]).
+  List<Uint8List> add(int client, int port, Uint8List piece) =>
+      (_byPort[(client, port)] ??= LinuxSysExAssembler()).add(piece);
+
+  /// Drops the message in progress from `client:port`, if any.
+  void forgetPort(int client, int port) => _byPort.remove((client, port));
+
+  /// Drops the messages in progress from every port of [client].
+  void forgetClient(int client) =>
+      _byPort.removeWhere((key, _) => key.$1 == client);
+}

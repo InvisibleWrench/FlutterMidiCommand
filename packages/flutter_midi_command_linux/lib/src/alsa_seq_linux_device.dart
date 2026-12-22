@@ -579,7 +579,7 @@ class _AlsaSeqContext {
 
     _rxIsolate = await Isolate.spawn(
       _seqRxIsolateEntry,
-      _SeqRxArgs(_rxPort!.sendPort, _seq!.address),
+      _SeqRxArgs(_rxPort!.sendPort, _seq!.address, _clientId, _localInPort),
       onError: _rxErrorPort!.sendPort,
     );
   }
@@ -618,7 +618,7 @@ void _seqRxIsolateEntry(_SeqRxArgs args) {
   final eventPtrPtr = calloc<Pointer<SndSeqEvent>>();
   final outBuffer = calloc<Uint8>(4096);
   // One per source port: the sequencer delivers a SysEx message in pieces.
-  final sysExAssemblers = <String, LinuxSysExAssembler>{};
+  final sysExAssemblers = LinuxSysExAssemblers();
 
   Pointer<SndMidiEvent> codec = nullptr;
   try {
@@ -641,6 +641,23 @@ void _seqRxIsolateEntry(_SeqRxArgs args) {
       final type = event.ref.type;
       if (_isHotplugEvent(type)) {
         final addr = event.ref.data.addr;
+        switch (type) {
+          case SndSeqEventType.portExit:
+            sysExAssemblers.forgetPort(addr.client, addr.port);
+          case SndSeqEventType.clientExit:
+            sysExAssemblers.forgetClient(addr.client);
+          case SndSeqEventType.portUnsubscribed:
+            // Announced for every connection in the system: only ours to our
+            // input port ends a stream we were assembling.
+            final connect = event.ref.data.connect;
+            if (connect.dest.client == args.clientId &&
+                connect.dest.port == args.inPort) {
+              sysExAssemblers.forgetPort(
+                connect.sender.client,
+                connect.sender.port,
+              );
+            }
+        }
         args.sendPort.send(<Object?>['hotplug', type, addr.client, addr.port]);
       } else if (codec != nullptr) {
         alsa.snd_midi_event_reset_decode(codec);
@@ -659,9 +676,7 @@ void _seqRxIsolateEntry(_SeqRxArgs args) {
           final port = event.ref.source.port;
           final messages =
               type == SndSeqEventType.sysex
-                  ? (sysExAssemblers[_endpointKey(client, port)] ??=
-                          LinuxSysExAssembler())
-                      .add(bytes)
+                  ? sysExAssemblers.add(client, port, bytes)
                   : <Uint8List>[bytes];
           for (final message in messages) {
             args.sendPort.send(<Object?>['midi', client, port, message]);
@@ -705,10 +720,14 @@ bool _isDeviceTopologyEvent(int type) {
 String _endpointKey(int client, int port) => '$client:$port';
 
 class _SeqRxArgs {
-  const _SeqRxArgs(this.sendPort, this.seqAddress);
+  const _SeqRxArgs(this.sendPort, this.seqAddress, this.clientId, this.inPort);
 
   final SendPort sendPort;
   final int seqAddress;
+
+  /// Our sequencer client and the port devices are connected to.
+  final int clientId;
+  final int inPort;
 }
 
 class _SeqPortInfo {
