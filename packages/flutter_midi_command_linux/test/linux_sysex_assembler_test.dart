@@ -85,4 +85,74 @@ void main() {
       [0xF0, 0x0A, 0x0B, 0xF7],
     ]);
   });
+
+  group('LinuxSysExAssemblers', () {
+    List<List<int>> addFrom(
+      LinuxSysExAssemblers assemblers,
+      int client,
+      int port,
+      List<int> bytes,
+    ) =>
+        assemblers
+            .add(client, port, piece(bytes))
+            .map((m) => m.toList())
+            .toList();
+
+    test('keeps the ports of a client apart', () {
+      final assemblers = LinuxSysExAssemblers();
+      expect(addFrom(assemblers, 20, 0, [0xF0, 0x01]), isEmpty);
+      expect(addFrom(assemblers, 20, 1, [0xF0, 0x02]), isEmpty);
+      expect(addFrom(assemblers, 20, 0, [0xF7]), [
+        [0xF0, 0x01, 0xF7],
+      ]);
+      expect(addFrom(assemblers, 20, 1, [0xF7]), [
+        [0xF0, 0x02, 0xF7],
+      ]);
+    });
+
+    test('without a reset, a port that comes back emits the stale message', () {
+      final assemblers = LinuxSysExAssemblers();
+      addFrom(assemblers, 20, 0, [0xF0, 0x01, 0x02]);
+      expect(addFrom(assemblers, 20, 0, [0xF0, 0x03, 0xF7]), [
+        [0xF0, 0x01, 0x02, 0xF7],
+        [0xF0, 0x03, 0xF7],
+      ]);
+    });
+
+    test('forgetPort drops the partial message of that port only', () {
+      final assemblers = LinuxSysExAssemblers();
+      addFrom(assemblers, 20, 0, [0xF0, 0x01, 0x02]);
+      addFrom(assemblers, 20, 1, [0xF0, 0x04]);
+      assemblers.forgetPort(20, 0);
+      expect(
+        addFrom(assemblers, 20, 0, [0xF0, 0x03, 0xF7]),
+        [
+          [0xF0, 0x03, 0xF7],
+        ],
+        reason: 'the device was unplugged mid-dump and plugged back in',
+      );
+      expect(addFrom(assemblers, 20, 1, [0xF7]), [
+        [0xF0, 0x04, 0xF7],
+      ]);
+    });
+
+    test('forgetClient drops every port of that client only', () {
+      final assemblers = LinuxSysExAssemblers();
+      addFrom(assemblers, 20, 0, [0xF0, 0x01]);
+      addFrom(assemblers, 20, 1, [0xF0, 0x02]);
+      addFrom(assemblers, 24, 0, [0xF0, 0x05]);
+      assemblers.forgetClient(20);
+      expect(addFrom(assemblers, 20, 0, [0xF0, 0x03, 0xF7]), [
+        [0xF0, 0x03, 0xF7],
+      ]);
+      expect(
+        addFrom(assemblers, 20, 1, [0xF7]),
+        isEmpty,
+        reason: 'bytes outside a message are dropped',
+      );
+      expect(addFrom(assemblers, 24, 0, [0xF7]), [
+        [0xF0, 0x05, 0xF7],
+      ]);
+    });
+  });
 }
